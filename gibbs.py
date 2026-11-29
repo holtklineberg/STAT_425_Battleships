@@ -64,41 +64,196 @@ def gibbs_update(fleet, ship_index, shots):
 
     index = int(random.random() * len(valid))
     fleet[ship_index] = valid[index]
-if __name__ == "__main__":
-    random.seed(425)
 
-    # Hidden board: one vertical ship crosses B2, the other crosses B3.
-    opponent = OpponentBoard([
-        [(0, 1), (1, 1)],          # Length 2
-        [(0, 2), (1, 2), (2, 2)]  # Length 3
-    ])
-
-    for cell in [(1, 1), (1, 2)]:  # B2, B3
-        result = opponent.fire(*cell)
-        print(f"Shot at {cell}: {result}")
-
-    # The player's starting guess also explains both hits.
-    # In this guess, the length-3 ship covers both B2 and B3.
-    fleet = [
-        [(4, 4), (4, 5)],
-        [(1, 1), (1, 2), (1, 3)]
+def gibbs_pair_update(fleet, i, j, shots):
+    other_ships = [
+        ship for index, ship in enumerate(fleet)
+        if index != i and index != j
     ]
 
-    assert matches_history(fleet, opponent.shots)
-    print("\nStarting candidate fleet:", fleet)
+    hits = set()
+    misses = set()
+    for cell, (outcome, _) in shots.items():
+        if outcome == "miss":
+            misses.add(cell)
+        else:
+            hits.add(cell)
 
-    for sweep in range(1, 6):
-        print(f"\n--- Sweep {sweep} ---")
+    valid_pairs = []
+    first_options = legal_placements(len(fleet[i]), other_ships, set(), misses)
 
-        for ship_index in range(len(fleet)):
-            before = fleet[ship_index].copy()
-            gibbs_update(fleet, ship_index, opponent.shots)
-            after = fleet[ship_index]
+    for first in first_options:
+        fixed = other_ships + [first]
+        second_options = legal_placements(len(fleet[j]), fixed, hits, misses)
 
-            print(f"Length {len(after)}: {before} -> {after}")
-            assert matches_history(fleet, opponent.shots)
+        for second in second_options:
+            if matches_history(fixed + [second], shots):
+                valid_pairs.append((first, second))
 
-        for hit in opponent.shots:
+    if not valid_pairs:
+        raise ValueError("No pair of placements explains the shot history.")
+
+    index = int(random.random() * len(valid_pairs))
+    fleet[i], fleet[j] = valid_pairs[index]
+
+def choose_gibbs_shot(fleet, shots, burn_in=5, samples=25,probabilities = None):
+    if samples < 1 or burn_in < 0:
+        raise ValueError("Use at least one sample and nonnegative burn-in.")
+    if not matches_history(fleet, shots):
+        raise ValueError("The starting fleet must explain the observed shots.")
+
+    counts = {}
+    for row in range(10):
+        for col in range(10):
+            if (row, col) not in shots:
+                counts[(row, col)] = 0
+
+    for sweep in range(burn_in + samples):
+        if len(fleet) == 2:
+            # Updating this pair redraws the entire two-ship fleet.
+            gibbs_pair_update(fleet, 0, 1, shots)
+        else:
+            for i in range(len(fleet)):
+                gibbs_update(fleet, i, shots)
+
+            if len(fleet) > 2:
+                i, j = random.sample(range(len(fleet)), 2)
+                gibbs_pair_update(fleet, i, j, shots)
+
+        if sweep >= burn_in:
             for ship in fleet:
-                if hit in ship:
-                    print(f"Hit {hit} is covered by the length-{len(ship)} ship")
+                for cell in ship:
+                    if cell in counts:
+                        counts[cell] += 1
+
+    best_count = max(counts.values())
+    best_cells = [cell for cell in counts if counts[cell] == best_count]
+    index = int(random.random() * len(best_cells))
+    if probabilities is not None:
+        for cell, count in counts.items():
+            probabilities[cell] = count / samples
+
+    return best_cells[index], best_count / samples
+
+
+def find_starting_fleet(lengths, shots):
+    hits = {cell for cell, (result, _) in shots.items() if result != "miss"}
+    misses = set(shots) - hits
+    shot_order = {cell: turn for turn, cell in enumerate(shots)}
+
+    options = {}
+    for length in sorted(set(lengths)):
+        options[length] = []
+
+        for ship in legal_placements(length, [], set(), misses):
+            # If every cell was hit, the last shot on this ship must say "sunk".
+            expected_sink = None
+            if hits.issuperset(ship):
+                expected_sink = max(ship, key=shot_order.get)
+
+            valid = True
+            for cell in ship:
+                if cell in hits:
+                    expected = ("sunk", length) if cell == expected_sink else ("hit", None)
+                    if shots[cell] != expected:
+                        valid = False
+                        break
+
+            if valid:
+                options[length].append(ship)
+
+    def search(remaining, occupied):
+        uncovered = hits - occupied
+
+        if not remaining:
+            return [] if not uncovered else None
+
+        if len(uncovered) > sum(remaining):
+            return None
+
+        # Explain a known hit first. Once all hits are covered, place
+        # the remaining ships in the order supplied.
+        target = min(uncovered) if uncovered else None
+        choices = sorted(set(remaining)) if uncovered else [remaining[0]]
+
+        for length in choices:
+            rest = remaining.copy()
+            rest.remove(length)
+
+            for ship in options[length]:
+                if target is not None and target not in ship:
+                    continue
+                if not occupied.isdisjoint(ship):
+                    continue
+
+                result = search(rest, occupied.union(ship))
+                if result is not None:
+                    return [ship] + result
+
+        return None
+
+    fleet = search(list(lengths), set())
+    if fleet is None:
+        raise ValueError("No fleet explains the observed shots.")
+
+    return fleet
+def play_gibbs(board, candidate_fleet, burn_in=5, samples=25, plot_turns=()):
+    lengths = [len(ship) for ship in candidate_fleet]
+    total_cells = sum(lengths)
+    hits = 0
+    snapshots = []
+
+    while hits < total_cells:
+        if not matches_history(candidate_fleet, board.shots):
+            candidate_fleet = find_starting_fleet(lengths, board.shots)
+
+        turn = len(board.shots) + 1
+        capture = turn in plot_turns
+        probabilities = {} if capture else None
+
+        shot, probability = choose_gibbs_shot(
+            candidate_fleet, board.shots, burn_in, samples,
+            probabilities=probabilities
+        )
+
+        # Copy before firing so the heatmap shows only what the player knew.
+        if capture:
+            history = board.shots.copy()
+
+        result = board.fire(*shot)
+        outcome, length = result
+        if outcome != "miss":
+            hits += 1
+
+        feedback = f"sunk length {length}" if outcome == "sunk" else outcome
+        print(
+            f"Turn {turn}: {shot}, estimated {probability:.0%}, "
+            f"result: {feedback} | Hits: {hits}/{total_cells}"
+        )
+
+        if capture:
+            snapshots.append({
+                "number": turn,
+                "history": history,
+                "probabilities": probabilities,
+                "shot": shot,
+                "result": result
+            })
+
+    if snapshots:
+        from plots import plot_gibbs_heatmap
+        plot_gibbs_heatmap(snapshots)
+
+    return len(board.shots)
+
+
+if __name__ == "__main__":
+    from board import generate_ships
+
+    random.seed(22)
+
+    opponent = OpponentBoard(generate_ships())
+    candidate_fleet = generate_ships()  # Independent guess for the player
+
+    shots_taken = play_gibbs(opponent, candidate_fleet, plot_turns=(4, 7, 8))
+    print(f"\nAll ships sunk in {shots_taken} shots.")
