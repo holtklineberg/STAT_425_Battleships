@@ -1,8 +1,9 @@
 import random
-from statistics import mean
+from statistics import mean, stdev
 from time import perf_counter
 
-from scipy.stats import ttest_rel
+from scipy.stats import ttest_rel, t
+from math import sqrt
 
 from board import OpponentBoard, generate_ships, play_random
 from gibbs import play_gibbs
@@ -10,7 +11,7 @@ from plots import plot_paired_results
 from hunt import play_hunt
 
 if __name__ == "__main__":
-    games = 20
+    games = 100
     random_scores = []
     gibbs_scores = []
     shots_saved = []
@@ -78,5 +79,35 @@ if __name__ == "__main__":
         print(f"Two-sided paired t-test p-value: {result.pvalue:.4g}")
     else:
         print("All games had the same shots saved, so the standard error is zero.")
-    
-    plot_paired_results(hunt_scores, gibbs_scores)
+
+    plot_paired_results(hunt_scores, gibbs_scores,"hunt_vs_gibbs_100games.png","hunt and target","gibbs")
+    plot_paired_results(random_scores,gibbs_scores,"random_vs_gibbs_100games.png","random", "gibbs")
+
+    #Confidence Intervals for theta = number of shots / score under each strategy
+    n = games
+    s_gibbs = stdev(gibbs_scores) 
+    s_random = stdev(random_scores)
+    s_hunt = stdev(hunt_scores)
+
+    gibbs_hw = t.ppf(.975,df=n-1) * (s_gibbs/sqrt(n))
+    random_hw = t.ppf(.975,df=n-1) * (s_random/sqrt(n))
+    hunt_hw = t.ppf(.975,df=n-1) * (s_hunt/sqrt(n))
+
+    gibbs_CI = ((mean(gibbs_scores) - gibbs_hw), (mean(gibbs_scores) + gibbs_hw))
+    random_CI = (mean(random_scores) - random_hw, mean(random_scores) + random_hw)
+    hunt_CI = (mean(hunt_scores) - hunt_hw, mean(hunt_scores) + hunt_hw)
+
+    print(f"The 95% Confidence Interval for the Gibbs Strategy is: ({gibbs_CI[0]:.2f}, {gibbs_CI[1]:.2f})")
+    print(f"The 95% Confidence Interval for the Random Strategy is: ({random_CI[0]:.2f}, {random_CI[1]:.2f})")
+    print(f"The 95% Confidence Interval for the Hunt and Target Strategy is: ({hunt_CI[0]:.2f}, {hunt_CI[1]:.2f})")
+
+
+    #Tail probabilites - Proportion of games with more than 60 shots needed
+    print(f"The proportion of games with Gibbs strategy with more than 60 shots needed is: {sum(s>60 for s in gibbs_scores)/n}")
+    print(f"The proportion of games with Random strategy with more than 60 shots needed is: {sum(s>60 for s in random_scores)/n}")
+    print(f"The proportion of games with Hunt and Target strategy with more than 60 shots needed is: {sum(s>60 for s in hunt_scores)/n}")
+
+    #Tail analysis continued - 90th Percentiles
+    print(f"90th percentile of Gibbs strategy shots: {sorted(gibbs_scores)[int(0.9*n)]}")
+    print(f"90th percentile of Random strategy shots: {sorted(random_scores)[int(0.9*n)]}")
+    print(f"90th percentile of Hunt and Target strategy shots: {sorted(hunt_scores)[int(0.9*n)]}")
