@@ -94,7 +94,7 @@ def plot_paired_results(random_scores, gibbs_scores):
 
     ax.set_xticks(games)
     ax.set_xlabel("Paired game")
-    ax.set_ylabel("Shots saved (random − Gibbs)")
+    ax.set_ylabel("Shots saved (hunt-and-target − Gibbs)")
     ax.set_title(
         f"Gibbs saved {mean_saved:.1f} shots per game on average\n"
         f"{len(saved)} shared fleet layouts · 95% CI [{lower:.1f}, {upper:.1f}]",

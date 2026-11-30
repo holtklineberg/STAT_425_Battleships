@@ -255,5 +255,5 @@ if __name__ == "__main__":
     opponent = OpponentBoard(generate_ships())
     candidate_fleet = generate_ships()  # Independent guess for the player
 
-    shots_taken = play_gibbs(opponent, candidate_fleet, plot_turns=(4, 7, 8))
+    shots_taken = play_gibbs(opponent, candidate_fleet, plot_turns=(14, 22, 29, 43))
     print(f"\nAll ships sunk in {shots_taken} shots.")
