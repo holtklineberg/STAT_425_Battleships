@@ -2,89 +2,84 @@
 
 Authors: Holt Klineberg, Liam Durcan, Vanessa Mass
 
-This project investigates how much Bayesian updating reduces the number of shots needed to sink all ships in Battleship, compared with simple search strategies. Our Bayesian strategy samples ship configurations consistent with the observed shots, estimates the probability that each untested square holds a ship, and fires at the most likely square. We compare it against random guessing and a hunt/target baseline on the same set of simulated boards. We also plan to simulate head-to-head games between players with different placement and guessing strategies.
+This project measures how much Bayesian reasoning reduces the number of shots needed to sink every ship in Battleship. Our main strategy is a Gibbs sampler that draws fleet layouts consistent with everything observed so far, estimates the probability that each unshot square holds a ship, and fires at the most likely square. We compare it against three baselines on identical boards: random guessing, a hunt-and-target heuristic, and the "smart 3-parity" strategy from [optimalbattleship.com](https://www.optimalbattleship.com).
 
 ## Game rules used in the simulation
 
-- 10 x 10 grid, ships of length 5, 4, 3, 3, and 2, placed horizontally or vertically with no overlap.
-- Each shot reveals a hit or a miss.
-- When a shot sinks a ship, the length of that ship is announced. Only the length is revealed, not the ship's cells. Every strategy receives the same information.
+- 10 x 10 grid with ships of length 5, 4, 3, 3, and 2 (17 ship cells total), placed horizontally or vertically with no overlap.
+- Each shot returns `"miss"`, `"hit"`, or `"sunk"`. When a ship is sunk, its length is announced, but not its cells. Every strategy receives the same information.
+- A game ends when all 17 ship cells have been hit. The score is the number of shots taken (lower is better).
 
 ## Repository structure
 
 ```
-board.py          Board class and ship placement
-strategies.py     Strategy base class, baseline strategies, Bayesian strategy
-experiment.py     Player class, play() and play_versus(), experiment runner
+board.py               Board, ship generation, random baseline
+gibbs.py               Gibbs sampler player (main Bayesian strategy)
+hunt.py                Hunt-and-target baseline
+smart_three_parity.py  Smart 3-parity baseline
+paired.py              Head-to-head experiment and statistics
+plots.py               Heatmap and paired-comparison figures
+*.png                  Figures produced by gibbs.py and paired.py
 ```
+
+## Scripts
 
 ### board.py
 
-- `Board(rng=random.Random(), edge_placement=False)`: creates a board with randomly placed ships. By default the board uses an unseeded generator, so the layout is random and not reproducible. In experiments, pass a seeded `random.Random(seed)` so the same board can be rebuilt. Set `edge_placement=True` to bias ships toward the outer two rows and columns.
-- `Board.fire(row, col)`: fires at a cell and returns `(hit, sunk_length)`. `sunk_length` is the length of the ship sunk by this shot, or `0` if no ship was sunk. Test it with `if sunk_length:`, not `is not None`.
-- `Board.all_ships_sunk()`: returns `True` when every ship has been sunk.
-- `Board.reset()`: restores all ships and clears the shot record, so one layout can be reused across strategies.
-- `Board.shots`: dictionary mapping `(row, col)` to `(hit, sunk_length)`. This is the only part of the board a strategy is allowed to see.
+Defines `OpponentBoard(ships, size=10)`, the board every strategy fires at. `fire(row, col)` returns `(outcome, length)` where outcome is `"miss"`, `"hit"`, or `"sunk"` and length is the sunk ship's length (otherwise `None`). It rejects repeated or out-of-bounds shots and records every result in `board.shots`, which is the only information a strategy is allowed to use. `generate_ships()` draws a random legal fleet by placing each ship at a uniformly random position and orientation and restarting whenever ships overlap. `play_random(board)` is the random baseline: it fires at a shuffled list of all 100 cells until 17 hits land. Running the file plays 1000 random games and prints the average shot count.
 
-### strategies.py
+### gibbs.py
 
-Every strategy follows the same interface:
+The main strategy. The player keeps a candidate fleet that must agree with every shot so far and uses Gibbs sampling to explore other fleets that also agree.
 
-- `next_shot(shots)`: given the shot record, returns the next `(row, col)` to fire at. It must never choose a cell that has already been shot.
-- `observe(row, col, hit, sunk_length)`: called after each shot so stateful strategies can update their beliefs.
+- `legal_placements` lists every placement of one ship that avoids misses and other ships and covers any hits not already explained by the other ships.
+- `matches_history` replays a candidate fleet against the recorded shots and checks that every outcome, including sink announcements, matches what was observed.
+- `gibbs_update` resamples one ship uniformly from the placements that keep the whole fleet consistent. `gibbs_pair_update` does the same for two ships at once, which helps the sampler move between configurations that single-ship updates cannot reach.
+- `choose_gibbs_shot` runs a burn-in (default 5 sweeps) and then collects samples (default 25 sweeps). Each sweep updates every ship and then one random pair. It counts how often each unshot cell is occupied, converts the counts to probabilities, and returns the highest-probability cell with ties broken randomly.
+- `find_starting_fleet` uses a backtracking search to build a new consistent fleet from scratch. `play_gibbs` calls it whenever a new shot makes the current candidate fleet inconsistent.
+- `play_gibbs(board, candidate_fleet, ...)` runs a full game and returns the shot count. It can also capture the probability grids on chosen turns and pass them to `plots.plot_gibbs_heatmap`.
 
-Strategies must only use `board.shots` and the values returned by `fire`. They must never read `board.ships`. Each strategy takes an optional `rng` argument (a `random.Random`) for any random choices, kept separate from the board's generator so changing a strategy's randomness never changes which boards are played.
+Running the file plays one seeded demo game and regenerates `gibbs_heatmap.png`.
 
-#### RandomStrategy
+### hunt.py
 
-The baseline and lower benchmark. It uses no information from the game.
+`play_hunt(board, rng)` is the hunt-and-target baseline. With no active hits it fires at a random untried cell. After a hit it fires at neighboring cells, and once two or more hits line up it prefers the cells at the ends of that line. `clear_sunk_hits` uses the announced sunk length to retire hits that must belong to the sunk ship (the cells shared by every placement that fits the active hits), so the strategy returns to hunting once all known hits are explained.
 
-- **Selection:** picks uniformly at random among cells that have not been shot yet.
-- **State:** none. `observe` does nothing, and hits and sunk announcements are ignored.
-- **Purpose:** shows how many shots are needed with no reasoning at all, so every other strategy has something to beat.
+### smart_three_parity.py
 
-#### HuntTargetStrategy
+`play_three_parity(board, rng)` implements the smart 3-parity strategy. `target_queue` builds the two diagonal cell sets spaced three apart, with a random starting offset and direction. The strategy runs in phases:
 
-A simple heuristic baseline that reacts to hits but does no probabilistic reasoning. It alternates between two modes.
+1. While a length-3 ship is afloat, it hunts along the 3-parity diagonals, skipping cells where a ship could not fit (`check_feasibility`).
+2. Once the 3s are sunk, it hunts for the length-2 ship on the checkerboard color it has shot at more (`check_two_feasibility`).
+3. When only the 4 and 5 remain, it sweeps whichever diagonal set has the fewest live cells.
 
-- **Hunt mode:** pick a random unshot cell, as `RandomStrategy` does.
-- **Target mode:** after a hit, add the unshot, on-board neighbors (up, down, left, right) of that cell to a queue of target cells, and fire at the queue before returning to hunt mode.
-- **State:** the queue of target cells, the number of hits seen so far, and the total length of ships announced as sunk.
-- **Using sunk announcements:** when a ship is announced sunk, add its length to the sunk total. If the number of hits equals the total length sunk, every hit is accounted for, so the queue is cleared and the strategy returns to hunt mode. Otherwise some hits belong to ships that are still afloat, and targeting continues around them. Only the announced length is used, never the ship's cells.
-- **Purpose:** the "target neighboring squares after a hit" comparison from the proposal.
+Whenever there is an active hit it switches to the same chase logic as `hunt.py` and reuses `clear_sunk_hits` from that file.
 
-#### BayesianStrategy
+### paired.py
 
-The main model. It keeps a posterior over ship configurations and shoots where a ship is most likely to be.
+The experiment driver. For each of 100 games it seeds the generators, builds one fleet, and gives a fresh copy of that board to random, Gibbs, hunt-and-target, and smart 3-parity so the comparison is paired. Gibbs starts from its own independently generated guess of the fleet. The script reports average shot counts, 95% paired confidence intervals and paired t-test p-values for shots saved by Gibbs against each baseline, a 95% confidence interval for each strategy's mean score, the share of games needing more than 60 shots, and 90th percentiles. It then calls `plots.plot_paired_results` once per baseline to save the figures below. This script is slow because Gibbs is simulated 100 times.
 
-- **Prior:** all valid configurations (ship lengths known, horizontal or vertical, no overlap) are equally likely. An alternative prior, such as one favoring edges, can be supplied for the extension experiments.
-- **Likelihood:** a configuration is consistent only if it matches every hit and miss, every announced sinking matches a ship of that length whose cells were all hit at that exact shot, and every ship not yet announced sunk still has at least one unhit cell. Consistent configurations have equal posterior probability, and all others have probability zero.
-- **Posterior approximation:** sample valid configurations consistent with the observations. For each unshot cell, estimate the probability it contains a ship as the fraction of sampled configurations in which the cell is occupied.
-- **Selection:** fire at the unshot cell with the highest estimated probability, breaking ties with its `rng`.
-- **State:** the shot record, the multiset of ship lengths still afloat (for example `[5, 4, 3, 3, 2]`, removing one entry per sinking), and the sampler settings such as the number of samples.
-- **Purpose:** the strategy we expect to need the fewest shots on average.
+### plots.py
 
-### experiment.py
+`plot_gibbs_heatmap(turns)` draws the Gibbs probability grids for the captured turns, marking previous hits and misses and outlining the chosen shot. `plot_paired_results(scores_a, scores_b, filename, label1, label2)` draws shots saved per game (baseline minus Gibbs) as a scatter plot with the mean and its 95% confidence interval.
 
-- `play(board, strategy)`: plays one single-player game and returns the number of shots needed to sink all ships.
-- `Player` and `play_versus(p1, p2)`: a player pairs a ship placement with a guessing strategy, and two players take turns firing at each other's boards.
-- The experiment runner (under `if __name__ == "__main__":`) generates a fixed set of seeded boards, runs every strategy on the same boards, and records shots needed per game.
+## Figures
+
+- **`gibbs_heatmap.png`** shows how the Gibbs player decides. Each panel is one turn, shaded by the fraction of sampled fleets containing each cell. Probability is spread out early, concentrates around known hits, and reaches 100% when the shot history pins down where a ship must be.
+- **`random_vs_gibbs_100games.png`**, **`hunt_vs_gibbs_100games.png`**, and **`smart_parity_vs_gibbs_100games.png`** compare each baseline with Gibbs over the same 100 fleets. Each dot is one game and positive values mean Gibbs needed fewer shots. In our run Gibbs saves about 47 shots per game over random guessing and about 10 over hunt-and-target, with both confidence intervals well above zero. Against smart 3-parity the mean difference is under 1 shot and the confidence interval includes zero, so the two strategies are statistically indistinguishable on these games. Individual games vary a lot in every comparison.
 
 ## Running
 
+Requires Python 3 with `numpy`, `scipy`, and `matplotlib`:
+
 ```bash
-python experiment.py
+pip install numpy scipy matplotlib
+python board.py     # random baseline over 1000 games
+python gibbs.py     # one Gibbs demo game and gibbs_heatmap.png
+python paired.py    # full 100-game comparison and the three paired figures
 ```
 
 ## Reproducibility notes
 
-- Each board is built from its own seed, for example `Board(random.Random(seed))`, so board number `k` is identical across runs and across strategies. If no `rng` is passed, the board falls back to an unseeded generator, which is fine for the applet but should never be relied on in experiments.
-- Strategies that use randomness should take their own seeded generator, separate from the board's.
-- Create a new strategy object for every game so no information carries over between games.
-
-## Status
-
-- [x] `board.py`
-- [ ] `strategies.py`
-- [ ] `experiment.py`
-- [ ] Baseline comparison and report
+- `paired.py` seeds the global generator with `425 + game - 1` for each game, so fleets and Gibbs randomness are repeatable. Hunt-and-target and smart 3-parity use their own seeded `random.Random` objects.
+- Strategies only see `board.shots`, never `board.ships`.
