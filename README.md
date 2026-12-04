@@ -19,7 +19,7 @@ hunt.py                Hunt-and-target baseline
 smart_three_parity.py  Smart 3-parity baseline
 paired.py              Head-to-head experiment and statistics
 plots.py               Heatmap and paired-comparison figures
-*.png                  Figures produced by gibbs.py and paired.py
+figures/*.png                  Figures produced by gibbs.py and paired.py
 ```
 
 ## Scripts

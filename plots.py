@@ -1,8 +1,12 @@
+from pathlib import Path
+
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Rectangle
 from matplotlib.ticker import PercentFormatter
 from scipy.stats import t
+
+FIGURES = Path("figures")  # all saved images go here
 
 
 def plot_gibbs_heatmap(turns):
@@ -65,7 +69,8 @@ def plot_gibbs_heatmap(turns):
         "× previous hit     ○ previous miss     Orange outline = chosen shot",
         fontsize=15
     )
-    fig.savefig("gibbs_heatmap.png", dpi=300, bbox_inches="tight")
+    FIGURES.mkdir(exist_ok=True)
+    fig.savefig(FIGURES / "gibbs_heatmap.png", dpi=300, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -105,5 +110,6 @@ def plot_paired_results(random_scores, gibbs_scores,filename,label1,label2):
     ax.spines[["top", "right"]].set_visible(False)
     ax.legend(frameon=False, loc="best")
 
-    fig.savefig(filename, dpi=300, bbox_inches="tight")
+    FIGURES.mkdir(exist_ok=True)
+    fig.savefig(FIGURES / filename, dpi=300, bbox_inches="tight")
     plt.close(fig)
