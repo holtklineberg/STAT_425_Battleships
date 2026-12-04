@@ -1,8 +1,12 @@
+from pathlib import Path
+
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Rectangle
 from matplotlib.ticker import PercentFormatter
 from scipy.stats import t
+
+FIGURES = Path("figures")  # all saved images go here
 
 
 def plot_gibbs_heatmap(turns):
@@ -65,11 +69,12 @@ def plot_gibbs_heatmap(turns):
         "× previous hit     ○ previous miss     Orange outline = chosen shot",
         fontsize=15
     )
-    fig.savefig("gibbs_heatmap.png", dpi=300, bbox_inches="tight")
+    FIGURES.mkdir(exist_ok=True)
+    fig.savefig(FIGURES / "gibbs_heatmap.png", dpi=300, bbox_inches="tight")
     plt.close(fig)
 
 
-def plot_paired_results(random_scores, gibbs_scores):
+def plot_paired_results(random_scores, gibbs_scores,filename,label1,label2):
     saved = np.array(random_scores) - np.array(gibbs_scores)
     games = np.arange(1, len(saved) + 1)
 
@@ -93,8 +98,10 @@ def plot_paired_results(random_scores, gibbs_scores):
     )
 
     ax.set_xticks(games)
+    if len(games) > 20: #so ticks don't overlap and ruin picture
+        ax.tick_params('x',labelbottom = False)
     ax.set_xlabel("Paired game")
-    ax.set_ylabel("Shots saved (hunt-and-target − Gibbs)")
+    ax.set_ylabel(f"Shots saved ({label1} − {label2})")
     ax.set_title(
         f"Gibbs saved {mean_saved:.1f} shots per game on average\n"
         f"{len(saved)} shared fleet layouts · 95% CI [{lower:.1f}, {upper:.1f}]",
@@ -103,5 +110,6 @@ def plot_paired_results(random_scores, gibbs_scores):
     ax.spines[["top", "right"]].set_visible(False)
     ax.legend(frameon=False, loc="best")
 
-    fig.savefig("paired_results.png", dpi=300, bbox_inches="tight")
+    FIGURES.mkdir(exist_ok=True)
+    fig.savefig(FIGURES / filename, dpi=300, bbox_inches="tight")
     plt.close(fig)
